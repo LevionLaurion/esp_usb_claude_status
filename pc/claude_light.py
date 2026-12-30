@@ -1,0 +1,193 @@
+"""Fasst den Status aller Claude-Sitzungen zusammen und schickt ihn an den XIAO.
+
+  python claude_light.py              Board selbst suchen
+  python claude_light.py --port COM5  festen Port nehmen
+  python claude_light.py --dry-run    ohne Board, zeigt nur den Status
+"""
+import argparse, json, os, sys, time
+
+from anwesenheit import claude_in_view, process_name
+from chat import chat_working
+from skripte import processes, running_scripts
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+STATE_DIR = os.environ.get("CLAUDE_LIGHT_STATE") or os.path.join(HERE, "..", "state")
+# Claude Code fuehrt hier selbst Buch: je Sitzung status busy, idle oder waiting.
+# Nicht dokumentiert, deshalb nur Ergaenzung. Fehlt es, gelten die Hooks allein.
+SESSIONS_DIR = os.environ.get("CLAUDE_LIGHT_SESSIONS") or os.path.join(
+    os.path.expanduser("~"), ".claude", "sessions")
+LETTER = {"error": "E", "wait": "I", "work": "W", "script": "S", "done": "D"}
+PRIORITY = ["error", "wait", "work", "script", "done"]
+# Danach gilt ein Status als veraltet (Sekunden), z. B. nach einem Absturz.
+MAX_AGE = {"error": 15 * 60, "wait": 4 * 3600, "work": 3600, "done": 15 * 60}
+AGENT_MAX_AGE = 2 * 3600  # nur Notbremse; sonst raeumen SubagentStop und die Liste bei Stop auf
+
+
+def claude_status():
+    """{Sitzung: (status, seit, pid)} aller laufenden Claude-Prozesse."""
+    out = {}
+    try:
+        names = os.listdir(SESSIONS_DIR)
+    except OSError:
+        return out
+    for n in names:
+        try:
+            with open(os.path.join(SESSIONS_DIR, n), encoding="utf-8") as f:
+                d = json.load(f)
+            if process_name(int(d["pid"])) == "claude.exe":
+                out[d["sessionId"]] = (d["status"], d["statusUpdatedAt"] / 1000, int(d["pid"]))
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return out
+
+
+_scripts = (0, False)
+
+
+def scripts_running(own):
+    """Laeuft in einer Sitzung noch ein Skript? Fragt nur alle 3 s nach."""
+    global _scripts
+    if time.monotonic() - _scripts[0] > 3 or not _scripts[0]:
+        try:
+            children = processes()
+            hit = any(running_scripts(pid, children) for _, _, pid in own.values())
+        except Exception:  # Zusatzanzeige, darf die Lampe nie anhalten
+            hit = False
+        _scripts = (time.monotonic(), hit)
+    return _scripts[1]
+
+
+def merge(hook, own):
+    """Status einer Sitzung aus Hook-Eintrag und Claudes eigener Angabe."""
+    state = hook.get("state")
+    status, since, _ = own
+    if status == "busy":
+        if state == "wait":  # Schlussfrage offen, aber im Hintergrund laeuft etwas
+            return {"wait", "work"} if hook.get("before") == "done" else {"wait"}
+        return {"work"}
+    if status == "waiting" and state != "error":
+        return {"wait"}
+    if status == "idle" and state == "work" and since > hook.get("time", 0):
+        return {"done"}  # Ende verpasst, z. B. abgebrochen
+    return None
+
+
+def combined(now=None):
+    now = now or time.time()
+    found, own, seen = set(), claude_status(), set()
+    try:
+        names = os.listdir(STATE_DIR)
+    except OSError:
+        names = []
+    for n in names:
+        if n.endswith(".agent"):  # laufender Subagent, auch wenn die Sitzung "fertig" ist
+            try:
+                if now - os.path.getmtime(os.path.join(STATE_DIR, n)) < AGENT_MAX_AGE:
+                    found.add("work")
+            except OSError:
+                pass
+            continue
+        if not n.endswith(".json"):
+            continue
+        try:
+            with open(os.path.join(STATE_DIR, n), encoding="utf-8") as f:
+                d = json.load(f)
+            sid = n[:-5]
+            seen.add(sid)
+            both = merge(d, own[sid]) if sid in own else None
+            if both:
+                found |= both
+            elif now - d["time"] < MAX_AGE[d["state"]]:
+                found.add(d["state"])
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    for sid, status in own.items():  # Sitzungen, von denen kein Hook kam
+        if sid not in seen:
+            found |= merge({}, status) or set()
+    # Antwort oder Recherche im Chat: dafuer gibt es keine Hooks. Bei einer Nachfrage
+    # zeigt das Fenster "Antwort stoppen" ebenfalls, dann zaehlt es nicht als zweite Arbeit.
+    if "wait" not in found and chat_working():
+        found.add("work")
+    if scripts_running(own):  # zaehlt nur, wenn kein Claude arbeitet
+        found.add("script")
+    if "wait" in found and "error" not in found:  # Nachfrage im Wechsel mit den anderen
+        if "work" in found:
+            return "w"
+        if "script" in found:
+            return "s"
+        if "done" in found:
+            return "d"
+    return next((LETTER[s] for s in PRIORITY if s in found), "D")  # nichts los = Leerlauf
+
+
+def open_port(name):
+    import serial
+    s = serial.Serial()
+    s.port, s.baudrate, s.timeout, s.write_timeout = name, 115200, 0.2, 1
+    s.dtr = s.rts = False  # kein Reset beim Oeffnen
+    s.open()
+    return s
+
+
+def is_ours(s, seconds=2.5):
+    """Hoert nur zu und schreibt nichts, falls es ein anderes Board ist."""
+    end, buf = time.time() + seconds, b""
+    while time.time() < end:
+        buf = (buf + s.read(64))[-400:]
+        if b"claude-status 1" in buf:
+            return True
+    return False
+
+
+def find_board(fixed):
+    import serial
+    from serial.tools import list_ports
+    ports = [fixed] if fixed else [
+        p.device for p in list_ports.comports() if (p.vid, p.pid) == (0x303A, 0x1001)]
+    for name in ports:
+        s = None
+        try:
+            s = open_port(name)
+            if is_ours(s):
+                return s
+        except (serial.SerialException, OSError):
+            pass
+        if s:
+            s.close()
+    return None
+
+
+def main():
+    a = argparse.ArgumentParser()
+    a.add_argument("--port")
+    a.add_argument("--dry-run", action="store_true")
+    a = a.parse_args()
+    if sys.stdout is None:  # pythonw im Autostart: Protokoll, je Start neu
+        sys.stdout = open(os.path.join(HERE, "claude_light.log"), "w", encoding="utf-8")
+    board, shown = None, None
+    while True:
+        if not a.dry_run and board is None:
+            board = find_board(a.port)
+            if board is None:
+                time.sleep(10)
+                continue
+            print("Board an", board.port, flush=True)
+        c = "0" if claude_in_view() else combined()  # Claude im Blick: LED aus
+        if c != shown:
+            print(time.strftime("%H:%M:%S"), c, flush=True)
+            shown = c
+        if board:
+            try:
+                board.write(c.encode())
+                board.reset_input_buffer()
+            except OSError:  # auch SerialException: abgezogen
+                board.close()
+                board = None
+        time.sleep(0.5)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        pass
