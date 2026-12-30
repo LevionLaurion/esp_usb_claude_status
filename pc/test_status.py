@@ -61,9 +61,10 @@ send("Interrupt", sid="b"); check("D", "abgebrochen")
 assert cl.combined(time.time() + 16 * 60) == "D"; print("ok D veraltet")
 
 
-def claude(status, sid="c", ago=0):
+def claude(status, sid="c", ago=0, name=None):
     with open(os.path.join(own, sid + ".json"), "w") as f:
-        json.dump(dict(pid=1, sessionId=sid, status=status, statusUpdatedAt=(time.time() - ago) * 1000), f)
+        json.dump(dict(pid=1, sessionId=sid, status=status, name=name,
+                       statusUpdatedAt=(time.time() - ago) * 1000), f)
 
 
 cl.process_name = lambda pid: "claude.exe"
@@ -90,8 +91,30 @@ send("PermissionRequest", sid="e"); check("I", "Nachfrage bleibt orange, Fenster
 send("PostToolUse", sid="e"); send("Stop", sid="e"); check("W", "Sitzung fertig, Chat arbeitet noch")
 cl.chat_working = lambda: False; check("D", "Recherche fertig")
 send("SessionEnd", sid="e")
+
+
+def view(want, viewed, what):  # Claude-Fenster vorn, Sitzung "viewed" ist offen
+    got = cl.combined(viewed=viewed)
+    assert got == want, f"{what}: {got} statt {want}"
+    print("ok", want, "im Blick:", what)
+
+
+cl.process_name = lambda pid: "claude.exe"
+claude("waiting", sid="v", name="Alpha"); send("PermissionRequest", sid="v")
+view("0", "Alpha", "die offene Sitzung fragt")
+view("I", "Beta", "eine andere Sitzung fragt")
+view("I", "Claude", "keine Sitzung offen, eine fragt")
+send("PostToolUse", sid="v"); claude("busy", sid="v", name="Alpha")
+view("0", "Beta", "andere arbeitet nur")
+send("Stop", sid="h", last_assistant_message="Weiter?")
+view("I", "Alpha", "Frage ohne Sitzungsdatei")
+send("SessionEnd", sid="h"); send("SessionEnd", sid="v"); os.remove(os.path.join(own, "v.json"))
+cl.process_name = lambda pid: ""
+check("D", "nach den Blick-Pruefungen wieder Leerlauf")
 subprocess.run([sys.executable, "-S", HOOK], input=b"kaputt", check=True)
-from anwesenheit import claude_in_view as v
+from anwesenheit import claude_in_view as v, session_name
+assert session_name("Alpha \u2013 Claude") == "Alpha" and session_name("Was? - Claude") == "Was?", "Titel"
+assert session_name("Claude") == "Claude" and session_name("Mein Claude") == "Mein Claude", "Titel ohne Sitzung"
 assert v("claude.exe", 5) and not v("claude.exe", 200), "Leerlaufzeit"
 assert not v("chrome.exe", 5) and not v("lockapp.exe", 5) and not v("", 5), "Vordergrund"
 print("ok Anwesenheit")

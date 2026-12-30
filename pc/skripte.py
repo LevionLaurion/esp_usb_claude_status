@@ -105,5 +105,5 @@ def running_scripts(session_pid, children=None, ports=None, now=None):
 
 if __name__ == "__main__":
     from claude_light import claude_status
-    for sid, (status, _, pid) in claude_status().items():
+    for sid, (status, _, pid, _) in claude_status().items():
         print(sid[:8], status, "Skripte:", running_scripts(pid) or "keine")

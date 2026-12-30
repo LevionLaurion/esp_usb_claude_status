@@ -6,7 +6,7 @@
 """
 import argparse, json, os, sys, time
 
-from anwesenheit import claude_in_view, process_name
+from anwesenheit import claude_in_view, open_session, process_name
 from chat import chat_working
 from skripte import processes, running_scripts
 
@@ -24,7 +24,7 @@ AGENT_MAX_AGE = 2 * 3600  # nur Notbremse; sonst raeumen SubagentStop und die Li
 
 
 def claude_status():
-    """{Sitzung: (status, seit, pid)} aller laufenden Claude-Prozesse."""
+    """{Sitzung: (status, seit, pid, name)} aller laufenden Claude-Prozesse."""
     out = {}
     try:
         names = os.listdir(SESSIONS_DIR)
@@ -35,7 +35,8 @@ def claude_status():
             with open(os.path.join(SESSIONS_DIR, n), encoding="utf-8") as f:
                 d = json.load(f)
             if process_name(int(d["pid"])) == "claude.exe":
-                out[d["sessionId"]] = (d["status"], d["statusUpdatedAt"] / 1000, int(d["pid"]))
+                out[d["sessionId"]] = (d["status"], d["statusUpdatedAt"] / 1000, int(d["pid"]),
+                                       d.get("name"))
         except (OSError, ValueError, KeyError, TypeError):
             continue
     return out
@@ -50,7 +51,7 @@ def scripts_running(own):
     if time.monotonic() - _scripts[0] > 3 or not _scripts[0]:
         try:
             children = processes()
-            hit = any(running_scripts(pid, children) for _, _, pid in own.values())
+            hit = any(running_scripts(pid, children) for _, _, pid, _ in own.values())
         except Exception:  # Zusatzanzeige, darf die Lampe nie anhalten
             hit = False
         _scripts = (time.monotonic(), hit)
@@ -60,7 +61,7 @@ def scripts_running(own):
 def merge(hook, own):
     """Status einer Sitzung aus Hook-Eintrag und Claudes eigener Angabe."""
     state = hook.get("state")
-    status, since, _ = own
+    status, since = own[:2]
     if status == "busy":
         if state == "wait":  # Schlussfrage offen, aber im Hintergrund laeuft etwas
             return {"wait", "work"} if hook.get("before") == "done" else {"wait"}
@@ -72,9 +73,16 @@ def merge(hook, own):
     return None
 
 
-def combined(now=None):
+def combined(now=None, viewed=None):
+    """viewed = Name der Sitzung, die der Benutzer vor sich hat. None = Claude nicht im Blick."""
     now = now or time.time()
-    found, own, seen = set(), claude_status(), set()
+    found, own, seen, asking = set(), claude_status(), set(), set()
+
+    def add(sid, states):
+        found.update(states)
+        if "wait" in states:
+            asking.add(sid)
+
     try:
         names = os.listdir(STATE_DIR)
     except OSError:
@@ -96,14 +104,16 @@ def combined(now=None):
             seen.add(sid)
             both = merge(d, own[sid]) if sid in own else None
             if both:
-                found |= both
+                add(sid, both)
             elif now - d["time"] < MAX_AGE[d["state"]]:
-                found.add(d["state"])
+                add(sid, {d["state"]})
         except (OSError, ValueError, KeyError, TypeError):
             continue
     for sid, status in own.items():  # Sitzungen, von denen kein Hook kam
         if sid not in seen:
-            found |= merge({}, status) or set()
+            add(sid, merge({}, status) or set())
+    if viewed is not None:  # Claude im Blick: LED aus, ausser eine nicht offene Sitzung fragt
+        return "I" if any(sid not in own or own[sid][3] != viewed for sid in asking) else "0"
     # Antwort oder Recherche im Chat: dafuer gibt es keine Hooks. Bei einer Nachfrage
     # zeigt das Fenster "Antwort stoppen" ebenfalls, dann zaehlt es nicht als zweite Arbeit.
     if "wait" not in found and chat_working():
@@ -172,7 +182,7 @@ def main():
                 time.sleep(10)
                 continue
             print("Board an", board.port, flush=True)
-        c = "0" if claude_in_view() else combined()  # Claude im Blick: LED aus
+        c = combined(viewed=open_session() if claude_in_view() else None)
         if c != shown:
             print(time.strftime("%H:%M:%S"), c, flush=True)
             shown = c

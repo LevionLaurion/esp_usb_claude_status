@@ -1,14 +1,15 @@
-"""Hat der Benutzer Claude gerade vor sich? Nur Windows, liest keine Inhalte.
+"""Hat der Benutzer Claude gerade vor sich? Nur Windows, liest ausser dem Fenstertitel keine Inhalte.
 
 python anwesenheit.py  zeigt die Werte einmal an
 """
-import ctypes, os
+import ctypes, os, re
 from ctypes import wintypes as w
 
 IDLE_S = 120  # so lange ohne Maus und Tastatur gilt als "nicht am Platz"
 u32 = ctypes.WinDLL("user32")
 k32 = ctypes.WinDLL("kernel32")
 u32.GetForegroundWindow.restype = w.HWND
+u32.GetWindowTextW.argtypes = [w.HWND, w.LPWSTR, ctypes.c_int]
 u32.GetWindowThreadProcessId.argtypes = [w.HWND, ctypes.POINTER(w.DWORD)]
 k32.OpenProcess.argtypes = [w.DWORD, w.BOOL, w.DWORD]
 k32.OpenProcess.restype = w.HANDLE
@@ -42,6 +43,18 @@ def foreground_exe():
     pid = w.DWORD()
     u32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
     return process_name(pid.value)
+
+
+def session_name(title):
+    """Die Desktop-App nennt im Fenstertitel die offene Sitzung: '<Name> - Claude'."""
+    return re.sub(r"\s+\W\s+Claude$", "", title)
+
+
+def open_session():
+    """Name der Sitzung im vorderen Fenster. Gelesen wird nur der Titel."""
+    buf = ctypes.create_unicode_buffer(400)
+    u32.GetWindowTextW(u32.GetForegroundWindow(), buf, 400)
+    return session_name(buf.value)
 
 
 def idle_seconds():

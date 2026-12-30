@@ -9,7 +9,7 @@
 - Blue: finished
 - Magenta: a script started by Claude is still running
 - Red: error, or the PC program is not running
-- Off: the Claude window is in front and you are at the keyboard
+- Off: the Claude window is in front and you are at the keyboard. A question in a session you don't have open still shows orange.
 
 With several sessions the most urgent one wins: error, waiting, working, script, finished. If one session is waiting for you while others carry on, orange alternates with their colour: green, magenta or blue.
 
