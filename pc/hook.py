@@ -13,6 +13,7 @@ WAIT_NOTES = {"permission_prompt", "elicitation_dialog", "elicitation_url_dialog
               "agent_needs_input"}
 WAIT_TOOLS = {"AskUserQuestion", "ExitPlanMode"}
 WRAP_UP = "mcp__ccd_turn__wrap_up"  # Kasten "naechster Schritt" der Desktop-App
+ARCHIVE = "archive"  # dessen Knopf "Sitzung archivieren"
 TOOL_EVENTS = {"PreToolUse", "PostToolUse", "PostToolUseFailure"}
 
 
@@ -55,6 +56,21 @@ def track_agents(ev, sid):
 
 def ends_with_question(text):
     return str(text or "").rstrip(" \t\r\n*_`)\"'").endswith("?")
+
+
+def box_asks(box):
+    """Will der Kasten eine Antwort? ARCHIVE = er bietet nur das Archivieren an.
+
+    Dann ist die Sitzung zu Ende, und auch ihr Schlusssatz ist keine Frage.
+    """
+    box = box if isinstance(box, dict) else {}
+    if not box.get("ask"):
+        return False
+    actions = box.get("actions")
+    if isinstance(actions, list) and actions and all(
+            isinstance(a, dict) and a.get("action") == ARCHIVE for a in actions):
+        return ARCHIVE
+    return True
 
 
 # Herkunft einer Nachricht, wenn sie nicht vom Benutzer kommt: Auftrag oder Nachricht
@@ -101,10 +117,12 @@ def next_state(ev, old):
     if name == "UserPromptSubmit":
         return {"state": "work", "ask": False}
     if name == "PreToolUse" and ev.get("tool_name") == WRAP_UP:
-        return {"state": "work", "ask": bool((ev.get("tool_input") or {}).get("ask"))}
+        return {"state": "work", "ask": box_asks(ev.get("tool_input"))}
     if name in TOOL_EVENTS:
         return {"state": "work"}
-    if name == "Stop" and (old.get("ask") or ends_with_question(ev.get("last_assistant_message"))):
+    ask = old.get("ask")
+    if name == "Stop" and ask != ARCHIVE and (
+            ask or ends_with_question(ev.get("last_assistant_message"))):
         if user_writes_here(ev.get("transcript_path")):
             return {"state": "wait", "by": "", "before": "done"}
     if name in ("Stop", "Interrupt"):

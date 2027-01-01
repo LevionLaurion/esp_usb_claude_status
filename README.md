@@ -13,7 +13,7 @@
 
 With several sessions the most urgent one wins: error, waiting, working, script, finished. If one session is waiting for you while others carry on, orange alternates with their colour: green, magenta or blue.
 
-A session started by another Claude session reports back to that one, so a question at its end counts as finished. A permission prompt there still shows orange.
+A session started by another Claude session reports back to that one, so a question at its end counts as finished. A permission prompt there still shows orange. An offer to archive a finished session is not a question either.
 
 Only status and time are stored, nothing of your conversations.
 
