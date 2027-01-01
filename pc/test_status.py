@@ -75,6 +75,24 @@ send("UserPromptSubmit", sid="s"); check("W", "Claude arbeitet, Skript nebenher"
 send("Stop", sid="s", last_assistant_message="Weiter?"); check("s", "Skript laeuft, Frage offen")
 send("SessionEnd", sid="s"); cl.scripts_running = real_scripts
 send("SessionEnd", sid="b")
+
+
+def talk(*origins):  # Transkript: Claude Code nennt je Nachricht die Herkunft
+    path = os.path.join(tmp, "t.jsonl")
+    with open(path, "w") as f:
+        f.write('{"type":"mode"}\n')
+        f.writelines('{"type":"user","turnOrigin":"%s"}\n' % o for o in origins)
+    return dict(transcript_path=path, last_assistant_message="Weiter?")
+
+
+send("Stop", sid="k", **talk("host_synthetic", "peer")); check("D", "Frage einer von Claude gestarteten Sitzung")
+send("PermissionRequest", sid="k"); check("I", "deren Freigabe bleibt orange")
+send("PostToolUse", sid="k")
+send("Stop", sid="k", **talk("host_synthetic", "human")); check("I", "dort hat der Benutzer selbst geschrieben")
+send("Stop", sid="k", **talk("peer")); check("D", "nur eine andere Sitzung hat geschrieben")
+send("Stop", sid="k", **talk()); check("I", "Transkript nennt keine Herkunft")
+send("Stop", sid="k", **talk("peer")); send("Stop", sid="k", **dict(talk(), transcript_path=tmp)); check("I", "Transkript nicht lesbar")
+send("SessionEnd", sid="k")
 claude("busy"); check("W", "Claude meldet busy, kein Hook")
 claude("waiting"); check("I", "Claude meldet waiting, kein Hook")
 send("Stop", sid="c"); claude("busy"); check("W", "Hook fertig, Claude noch busy")

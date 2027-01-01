@@ -57,6 +57,30 @@ def ends_with_question(text):
     return str(text or "").rstrip(" \t\r\n*_`)\"'").endswith("?")
 
 
+# Herkunft einer Nachricht, wenn sie nicht vom Benutzer kommt: Auftrag oder Nachricht
+# einer anderen Sitzung, Meldung einer Hintergrundaufgabe.
+NOT_USER = {b"host_synthetic", b"peer", b"task_notification", b"auto_continuation"}
+
+
+def user_writes_here(transcript):
+    """Hat der Benutzer in dieser Sitzung je selbst geschrieben? Im Zweifel ja.
+
+    Eine Sitzung, die ein anderer Claude gestartet hat, richtet ihre Schlussfrage
+    an den. Gesucht wird im Transkript nur die Herkunft der Nachrichten.
+    """
+    import mmap  # nur bei einer Schlussfrage gebraucht
+    try:
+        with open(transcript, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
+            known = False
+            for hit in re.finditer(rb'"turnOrigin":"(\w+)"', m):
+                if hit.group(1) not in NOT_USER:
+                    return True
+                known = True
+            return not known
+    except (OSError, ValueError, TypeError):  # fehlt, leer oder nicht genannt
+        return True
+
+
 def next_state(ev, old):
     """Neuer Eintrag, None = nichts aendern, 'remove' = Sitzung vergessen."""
     name = ev.get("hook_event_name")
@@ -81,7 +105,8 @@ def next_state(ev, old):
     if name in TOOL_EVENTS:
         return {"state": "work"}
     if name == "Stop" and (old.get("ask") or ends_with_question(ev.get("last_assistant_message"))):
-        return {"state": "wait", "by": "", "before": "done"}
+        if user_writes_here(ev.get("transcript_path")):
+            return {"state": "wait", "by": "", "before": "done"}
     if name in ("Stop", "Interrupt"):
         return {"state": "done"}
     if name == "StopFailure":
