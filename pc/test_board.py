@@ -2,9 +2,9 @@
 import time
 import claude_light as cl
 
-s = cl.find_board(None)
+s, version = cl.find_board(None)
 assert s, "Board nicht gefunden"
-print("Board an", s.port)
+print("Board an", s.port, "Version", version)
 for c, name in [("W", "arbeitet"), ("I", "wartet"), ("D", "fertig"), ("E", "Fehler"), ("w", "wartet, andere arbeiten"), ("d", "wartet, andere fertig"), ("S", "nur Skript"), ("s", "wartet, Skript laeuft"), ("0", "aus")]:
     buf, end = b"", time.time() + 2.5
     while time.time() < end:

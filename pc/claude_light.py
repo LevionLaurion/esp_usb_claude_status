@@ -4,7 +4,7 @@
   python claude_light.py --port COM5  festen Port nehmen
   python claude_light.py --dry-run    ohne Board, zeigt nur den Status
 """
-import argparse, json, os, sys, time
+import argparse, json, os, re, sys, time
 
 from anwesenheit import claude_in_view, open_session, process_name
 from chat import chat_working
@@ -16,6 +16,8 @@ STATE_DIR = os.environ.get("CLAUDE_LIGHT_STATE") or os.path.join(HERE, "..", "st
 # Nicht dokumentiert, deshalb nur Ergaenzung. Fehlt es, gelten die Hooks allein.
 SESSIONS_DIR = os.environ.get("CLAUDE_LIGHT_SESSIONS") or os.path.join(
     os.path.expanduser("~"), ".claude", "sessions")
+# Von dort fragt daten.py die Plan-Limits ab. Das ist keine Sitzung des Benutzers.
+POLL_DIR = os.path.normcase(os.path.abspath(os.path.join(STATE_DIR, "abfrage")))
 LETTER = {"error": "E", "wait": "I", "work": "W", "script": "S", "done": "D"}
 PRIORITY = ["error", "wait", "work", "script", "done"]
 # Danach gilt ein Status als veraltet (Sekunden), z. B. nach einem Absturz.
@@ -34,6 +36,8 @@ def claude_status():
         try:
             with open(os.path.join(SESSIONS_DIR, n), encoding="utf-8") as f:
                 d = json.load(f)
+            if os.path.normcase(os.path.abspath(d.get("cwd") or HERE)) == POLL_DIR:
+                continue
             if process_name(int(d["pid"])) == "claude.exe":
                 out[d["sessionId"]] = (d["status"], d["statusUpdatedAt"] / 1000, int(d["pid"]),
                                        d.get("name"))
@@ -140,13 +144,17 @@ def open_port(name):
 
 
 def is_ours(s, seconds=2.5):
-    """Hoert nur zu und schreibt nichts, falls es ein anderes Board ist."""
+    """Version des Boards, 0 = ein anderes. Hoert nur zu und schreibt nichts.
+
+    Version 1 versteht nur den Buchstaben, ab 2 auch die Zeile aus daten.py.
+    """
     end, buf = time.time() + seconds, b""
     while time.time() < end:
         buf = (buf + s.read(64))[-400:]
-        if b"claude-status 1" in buf:
-            return True
-    return False
+        hit = re.search(rb"claude-status (\d+) ", buf)
+        if hit:
+            return int(hit.group(1))
+    return 0
 
 
 def find_board(fixed):
@@ -158,37 +166,44 @@ def find_board(fixed):
         s = None
         try:
             s = open_port(name)
-            if is_ours(s):
-                return s
+            version = is_ours(s)
+            if version:
+                return s, version
         except (serial.SerialException, OSError):
             pass
         if s:
             s.close()
-    return None
+    return None, 0
 
 
 def main():
     a = argparse.ArgumentParser()
     a.add_argument("--port")
     a.add_argument("--dry-run", action="store_true")
+    a.add_argument("--daten", action="store_true",
+                   help="im Protokoll die ganze Zeile zeigen, die ein Board ab Version 2 bekommt")
     a = a.parse_args()
     if sys.stdout is None:  # pythonw im Autostart: Protokoll, je Start neu
         sys.stdout = open(os.path.join(HERE, "claude_light.log"), "w", encoding="utf-8")
-    board, shown = None, None
+    board, version, shown, data = None, 0, None, None
     while True:
         if not a.dry_run and board is None:
-            board = find_board(a.port)
+            board, version = find_board(a.port)
             if board is None:
                 time.sleep(10)
                 continue
-            print("Board an", board.port, flush=True)
+            print("Board an", board.port, "Version", version, flush=True)
+        if data is None and (version >= 2 or a.daten):
+            import daten  # erst hier: daten.py braucht dieses Modul
+            data = daten.Collector()
         c = combined(viewed=open_session() if claude_in_view() else None)
-        if c != shown:
-            print(time.strftime("%H:%M:%S"), c, flush=True)
-            shown = c
+        text = daten.line(c, data.snap) if data else c
+        if (text if a.daten else c) != shown:
+            shown = text if a.daten else c
+            print(time.strftime("%H:%M:%S"), shown, flush=True)
         if board:
             try:
-                board.write(c.encode())
+                board.write((text + "\n").encode() if version >= 2 else c.encode())
                 board.reset_input_buffer()
             except OSError:  # auch SerialException: abgezogen
                 board.close()

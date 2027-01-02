@@ -158,6 +158,10 @@ def main():
         return
     new.setdefault("ask", old.get("ask", False))  # gilt bis zur naechsten Nachricht
     new.update(event=ev.get("hook_event_name"), time=time.time())
+    win = ev.get("context_window")  # Groesse des Kontextfensters, fuer die Anzeige in Prozent
+    win = win.get("context_window_size") if isinstance(win, dict) and not ev.get("agent_id") else None
+    if isinstance(win or old.get("window"), int):  # ein Subagent hat ein eigenes Fenster
+        new["window"] = win or old["window"]
     tmp = f"{path}.{os.getpid()}.tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(new, f)
