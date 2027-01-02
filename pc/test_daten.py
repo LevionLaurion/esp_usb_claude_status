@@ -169,13 +169,28 @@ ok(seen == [1, 2, 3, 4, 0], "Taste blaettert durch fuenf Seiten")
 b.press(t0 + 2); b.draw(t0 + 40)
 ok(b.page == 0, "nach 30 s zurueck zur Uebersicht")
 b.feed(dict(LINE, s="w", ses=[["I", -1, "Alpha"], ["W", 87, "Beta"]]), t0 + 50)
-ok(at(b.draw(t0 + 50), 80, 79) == ORANGE and b.led(t0 + 50) == [ORANGE, GREEN], "Nachfrage fuellt das Display, LED zweifarbig")
+ok(at(b.draw(t0 + 50), 80, 79) == ORANGE, "Nachfrage fuellt das Display")
+led = lambda dt: (b.led(t0 + 50 + dt)[0], round(b.led(t0 + 50 + dt)[1], 2))
+ok([led(0), led(0.8), led(1.7), led(2.4), led(3.2)] == [(ORANGE, 0.08), (ORANGE, 1.0), (GREEN, 0.08), (GREEN, 1.0), (ORANGE, 0.08)],
+   "LED wie am Board: ein Puls orange, dann einer in der zweiten Farbe")
 b.press(t0 + 51)
 ok(at(b.draw(t0 + 51), 80, 79) == BLACK and b.page == 0, "Taste nimmt die Nachfrage weg")
 b.feed(dict(LINE, s="W"), t0 + 52); b.feed(dict(LINE, s="I"), t0 + 53)
 ok(at(b.draw(t0 + 53), 80, 79) == ORANGE, "eine neue Nachfrage kommt wieder")
 b.feed(dict(LINE, s="0"), t0 + 54)
-ok(b.led(t0 + 54) == [] and at(b.draw(t0 + 54), 0, 0) == anzeige.DIM, "im Blick: LED aus, Anzeige bleibt")
+ok(b.led(t0 + 54) == (None, 0.0) and at(b.draw(t0 + 54), 0, 0) == anzeige.DIM, "im Blick: LED aus, Anzeige bleibt")
+b.feed(dict(LINE, s="W"), t0 + 55); b.feed(dict(LINE, s="W"), t0 + 56)
+ok([round(b.led(t0 + 55 + dt)[1], 2) for dt in (0, 1.25, 2.5)] == [0.08, 1.0, 0.08] and b.led(t0 + 56)[0] == GREEN,
+   "gruen pulsiert in 2,5 s, gleicher Status faengt nicht neu an")
+b.feed(dict(LINE, s="D"), t0 + 57)
+ok(b.led(t0 + 59) == (anzeige.BLUE, 1.0), "blau pulsiert in 4 s")
+for p in range(1, 5):
+    b.page, b.last_press = p, t0 + 57
+    assert at(b.draw(t0 + 57), 0, 40) == anzeige.BLUE, p
+ok(True, "farbiger Balken vorn auf jeder Seite")
+b.page = 0
+b.feed(dict(LINE, s="E"), t0 + 58)
+ok(b.led(t0 + 58.3) == (RED, 1.0), "Fehler: Dauerrot")
 ok(at(b.draw(t0 + 70), 0, 0) == RED, "10 s ohne Zeile: kein Dienst")
 b.feed({"s": "D"}, t0 + 80)
 for p in range(5):

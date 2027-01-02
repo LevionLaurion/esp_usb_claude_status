@@ -118,7 +118,6 @@ void pageOverview() {
   char s = state;
   if (s == '0') s = nWork ? 'W' : 'D';       // Lampe aus, die Anzeige bleibt
   uint16_t c = state == '0' ? DIM : colorOf(state);
-  g.fillRect(0, 0, 5, 80, c);
   if (asking) snprintf(t, sizeof t, "Frage");
   else if (s == 'W') snprintf(t, sizeof t, nWork > 1 ? "%d arbeiten" : nWork ? "%d arbeitet" : "arbeitet", nWork);
   else if (s == 'S') snprintf(t, sizeof t, "Skript");
@@ -167,7 +166,7 @@ void span(char *out, size_t size, const char *label, int minutes) {
 }
 
 void pageLimits() {
-  if (h5 < 0 && wk < 0) { text(6, 30, 1, GRAY, "keine Limits"); return; }
+  if (h5 < 0 && wk < 0) { text(10, 30, 1, GRAY, "keine Limits"); return; }
   char label[3][32], t[8];
   span(label[0], 32, "5 Std.", h5r);
   span(label[1], 32, "Woche", wkr);
@@ -176,22 +175,22 @@ void pageLimits() {
   for (int i = 0; i < 3; i++) {
     int y = 2 + i * 26;
     if (value[i] < 0) continue;
-    text(6, y + 1, 1, GRAY, label[i]);
+    text(10, y + 1, 1, GRAY, label[i]);
     percent(t, sizeof t, value[i]);
     textR(156, y, 2, WHITE, t);
-    bar(6, y + 18, 148, 6, value[i]);
+    bar(10, y + 18, 146, 6, value[i]);
   }
 }
 
 void pageSessions() {
-  if (!sessions) { text(6, 30, 1, GRAY, "keine Sitzung"); return; }
+  if (!sessions) { text(10, 30, 1, GRAY, "keine Sitzung"); return; }
   char t[8], name[16];
   for (int i = 0; i < sessions; i++) {
     int y = 2 + i * 19;
-    dot(3, y + 4, colorOf(ses[i].status));
+    dot(9, y + 4, colorOf(ses[i].status));
     snprintf(name, sizeof name, "%s", ses[i].name);
-    text(14, y + 3, 1, WHITE, name);
-    bar(108, y + 4, 28, 5, ses[i].ctx);
+    text(19, y + 3, 1, WHITE, name);
+    bar(112, y + 4, 24, 5, ses[i].ctx);
     percent(t, sizeof t, ses[i].ctx);
     textR(158, y + 3, 1, GRAY, t);
   }
@@ -199,11 +198,12 @@ void pageSessions() {
 
 void pageUsage() {
   char t[16];
-  if (tok >= 1000000) snprintf(t, sizeof t, "%lu,%02lu", (unsigned long)(tok / 1000000), (unsigned long)(tok % 1000000 / 10000));
+  if (tok >= 10000000) snprintf(t, sizeof t, "%lu,%lu", (unsigned long)(tok / 1000000), (unsigned long)(tok % 1000000 / 100000));
+  else if (tok >= 1000000) snprintf(t, sizeof t, "%lu,%02lu", (unsigned long)(tok / 1000000), (unsigned long)(tok % 1000000 / 10000));
   else snprintf(t, sizeof t, "%lu", (unsigned long)(tok / 1000));
-  text(6, 6, 3, WHITE, t);
-  text(6, 34, 1, GRAY, tok >= 1000000 ? "Mio. Tokens" : "Tsd. Tokens");
-  text(6, 46, 1, DIM, "heute");
+  text(10, 6, 3, WHITE, t);                  // hoechstens vier Zeichen, daneben die Balken
+  text(10, 34, 1, GRAY, tok >= 1000000 ? "Mio. Tokens" : "Tsd. Tokens");
+  text(10, 46, 1, DIM, "heute");
   uint32_t top = 1;
   for (uint32_t v : wk7) top = max(top, v);
   for (int i = 0; i < 7; i++) {
@@ -217,24 +217,24 @@ void pageUsage() {
 }
 
 void pageNote() {
-  text(6, 2, 1, GRAY, "Notiz");
-  if (!msg[0]) { text(6, 30, 1, DIM, "keine Notiz"); return; }
-  if (strlen(msg) <= 12) text(6, 22, 2, WHITE, msg);
+  text(10, 2, 1, GRAY, "Notiz");
+  if (!msg[0]) { text(10, 30, 1, DIM, "keine Notiz"); return; }
+  if (strlen(msg) <= 12) text(10, 22, 2, WHITE, msg);
   else {
     size_t cut = min(strlen(msg), (size_t)24);
     if (strlen(msg) > 24)                    // am Wortende umbrechen
       for (size_t i = 24; i > 0; i--) if (msg[i] == ' ') { cut = i; break; }
     char part[25];
     snprintf(part, sizeof part, "%.*s", (int)cut, msg);
-    text(6, 20, 1, WHITE, part);
+    text(10, 20, 1, WHITE, part);
     const char *rest = msg + cut;
     while (*rest == ' ') rest++;
     snprintf(part, sizeof part, "%s", rest);
-    text(6, 32, 1, WHITE, part);
+    text(10, 32, 1, WHITE, part);
   }
   if (pro >= 0) {
-    g.fillRect(6, 62, 148, 8, TRACK);
-    g.fillRect(6, 62, 148 * min(pro, 100) / 100, 8, GREEN);
+    g.fillRect(10, 62, 146, 8, TRACK);
+    g.fillRect(10, 62, 146 * min(pro, 100) / 100, 8, GREEN);
   }
 }
 
@@ -245,11 +245,14 @@ void draw(uint32_t now) {
     text(10, 3, 2, RED, "kein Dienst");
     text(10, 26, 1, GRAY, "PC-Programm fehlt");
   } else if (asking && !askSeen) pageAsk(now);
-  else if (page == LIMITS) pageLimits();
-  else if (page == SESSIONS) pageSessions();
-  else if (page == USAGE) pageUsage();
-  else if (page == NOTE) pageNote();
-  else pageOverview();
+  else {
+    g.fillRect(0, 0, 5, 80, state == '0' ? DIM : colorOf(state));  // Statusfarbe auf jeder Seite
+    if (page == LIMITS) pageLimits();
+    else if (page == SESSIONS) pageSessions();
+    else if (page == USAGE) pageUsage();
+    else if (page == NOTE) pageNote();
+    else pageOverview();
+  }
   tft.drawRGBBitmap(0, 0, g.getBuffer(), 160, 80);
 }
 
@@ -281,7 +284,7 @@ void showLed(uint32_t t) {
       else led(0, 0, v);
       break;
     case 'D': v = pulse(t, 4000); led(0, 0, v); break;
-    case 'X': case 'E': led(t % 400 < 200 ? 1 : 0.3f, 0, 0); break;
+    case 'X': case 'E': led(1, 0, 0); break;   // Dauerrot wie die LED am XIAO
     default: led(0, 0, 0);
   }
 }
